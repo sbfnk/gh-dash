@@ -30,6 +30,8 @@ type Model struct {
 	section.BaseModel
 	Prs []prrow.Data
 	cfg config.PrsSectionConfig
+	// hiddenCount is how many of the PRs fetched so far the section hides.
+	hiddenCount int
 }
 
 func NewModel(
@@ -207,8 +209,10 @@ func (m *Model) Update(msg tea.Msg) (section.Section, tea.Cmd) {
 				m.Prs = append(m.Prs, msg.Prs...)
 			} else {
 				m.Prs = msg.Prs
+				m.hiddenCount = 0
 			}
-			m.TotalCount = msg.TotalCount
+			m.hiddenCount += msg.HiddenCount
+			m.TotalCount = msg.TotalCount - m.hiddenCount
 			m.PageInfo = &msg.PageInfo
 			m.SetIsLoading(false)
 			m.Table.SetRows(m.BuildRows())
@@ -457,10 +461,11 @@ func (m *Model) NumRows() int {
 }
 
 type SectionPullRequestsFetchedMsg struct {
-	Prs        []prrow.Data
-	TotalCount int
-	PageInfo   data.PageInfo
-	TaskId     string
+	Prs         []prrow.Data
+	TotalCount  int
+	HiddenCount int
+	PageInfo    data.PageInfo
+	TaskId      string
 }
 
 func (m *Model) GetCurrRow() data.RowData {
@@ -510,29 +515,44 @@ func (m *Model) FetchNextPageSectionRows() []tea.Cmd {
 			limit = &m.Ctx.Config.Defaults.PrsLimit
 		}
 
-		res, err := data.FetchPullRequests(m.GetFilters(), *limit, m.PageInfo)
-		if err != nil {
-			return constants.TaskFinishedMsg{
-				SectionId:   m.Id,
-				SectionType: m.Type,
-				TaskId:      taskId,
-				Err:         err,
-			}
-		}
-
+		filters := m.GetFilters()
+		pageInfo := m.PageInfo
 		prs := make([]prrow.Data, 0)
-		for _, pr := range res.Prs {
-			prs = append(prs, prrow.Data{Primary: &pr})
+		hiddenCount := 0
+		var res data.PullRequestsResponse
+		// Moving the cursor onto the last row is what loads the next page, so a page left with one row or none would
+		// end the list early. Keep fetching until hidden PRs have been made up for.
+		for {
+			var err error
+			res, err = data.FetchPullRequests(filters, *limit, pageInfo)
+			if err != nil {
+				return constants.TaskFinishedMsg{
+					SectionId:   m.Id,
+					SectionType: m.Type,
+					TaskId:      taskId,
+					Err:         err,
+				}
+			}
+
+			visible := visiblePRs(m.cfg, res.Prs)
+			hiddenCount += len(res.Prs) - len(visible)
+			prs = append(prs, visible...)
+
+			if !hidesPRs(m.cfg) || len(prs) >= *limit || !res.PageInfo.HasNextPage {
+				break
+			}
+			pageInfo = &res.PageInfo
 		}
 		return constants.TaskFinishedMsg{
 			SectionId:   m.Id,
 			SectionType: m.Type,
 			TaskId:      taskId,
 			Msg: SectionPullRequestsFetchedMsg{
-				Prs:        prs,
-				TotalCount: res.TotalCount,
-				PageInfo:   res.PageInfo,
-				TaskId:     taskId,
+				Prs:         prs,
+				TotalCount:  res.TotalCount,
+				HiddenCount: hiddenCount,
+				PageInfo:    res.PageInfo,
+				TaskId:      taskId,
 			},
 		}
 	}

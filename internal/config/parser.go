@@ -92,6 +92,10 @@ type PrsSectionConfig struct {
 	Limit   *int            `yaml:"limit,omitempty"`
 	Layout  PrsLayoutConfig `yaml:"layout,omitempty"`
 	Type    *ViewType       `yaml:"type,omitempty"`
+	// HideConflicts leaves out PRs that conflict with their base branch. GitHub search has no filter for this.
+	HideConflicts bool `yaml:"hideConflicts,omitempty"`
+	// HideFailingRequiredChecks leaves out PRs where a check that is required for merging has failed.
+	HideFailingRequiredChecks bool `yaml:"hideFailingRequiredChecks,omitempty"`
 }
 
 type IssuesSectionConfig struct {
